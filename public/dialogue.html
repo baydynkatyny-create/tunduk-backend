@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="ky">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Диалог студиясы — Тундук</title>
+<link rel="icon" type="image/png" href="./tunduk-logo.png" />
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #FAF9F5; color: #2B2A26; font-family: "Manrope", system-ui, sans-serif; }
+  .wrap { max-width: 720px; margin: 0 auto; padding: 16px; }
+  header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+  h1 { font-size: 20px; margin: 0; }
+  a.back { color: #6F6D65; text-decoration: none; border: 1px solid #E5E2D6; border-radius: 9px; padding: 6px 12px; font-size: 13px; font-weight: 600; }
+  .card { background: #fff; border: 1px solid #E5E2D6; border-radius: 14px; padding: 14px; margin-bottom: 14px; }
+  .hint { font-size: 13px; color: #6F6D65; line-height: 1.5; margin: 0 0 10px; }
+  textarea { width: 100%; min-height: 210px; border: 1px solid #E5E2D6; border-radius: 10px; padding: 10px; font: inherit; font-size: 15px; resize: vertical; background: #FFFEFB; }
+  .row { display: flex; align-items: center; gap: 10px; margin: 8px 0; }
+  .num { width: 30px; height: 30px; border-radius: 50%; background: #B7791F; color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 700; flex: none; }
+  select { flex: 1; min-width: 0; border: 1px solid #E5E2D6; border-radius: 9px; padding: 9px; font: inherit; font-size: 14px; background: #fff; }
+  .cnt { font-size: 12px; color: #6F6D65; flex: none; }
+  button.main { width: 100%; background: #B7791F; color: #fff; border: 0; border-radius: 11px; padding: 13px; font: inherit; font-weight: 700; font-size: 15px; cursor: pointer; }
+  button.main:disabled { opacity: .55; cursor: default; }
+  .status { font-size: 13.5px; margin-top: 10px; color: #6F6D65; }
+  .err { color: #B42318; }
+  audio { width: 100%; margin-top: 10px; }
+  a.dl { display: inline-block; margin-top: 10px; color: #B7791F; font-weight: 700; text-decoration: none; }
+  .bar { height: 6px; background: #EFEBDD; border-radius: 6px; overflow: hidden; margin-top: 8px; }
+  .bar > div { height: 100%; width: 0; background: #B7791F; transition: width .3s; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>🎙️ Диалог студиясы</h1>
+    <a class="back" href="/">← Артка</a>
+  </header>
+
+  <div class="card">
+    <p class="hint">
+      Ар сапты номер менен баштаңыз: номер — кимдин добушу экенин билдирет, ал окулбайт.
+      Бардык каармандар бир аудио файлга чогулат.
+    </p>
+    <textarea id="script" placeholder="1 Ассалоому алейкум&#10;2 Ва алейкум ассалам&#10;3 Кандайсыңар балдарым&#10;1 Жакшы, өзүңүз&#10;2 Ата, биз жакшы"></textarea>
+    <div class="cnt" id="count" style="margin-top:6px"></div>
+  </div>
+
+  <div class="card" id="voicesCard" style="display:none">
+    <p class="hint" style="margin-bottom:4px"><b>Добуштар</b> — ар номерге каалаган добушту тандаңыз:</p>
+    <div id="voices"></div>
+  </div>
+
+  <button class="main" id="go">Аудио жасоо</button>
+  <div class="status" id="status"></div>
+  <div class="bar" id="bar" style="display:none"><div id="barIn"></div></div>
+  <div id="result"></div>
+</div>
+
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const scriptEl = $("script"), voicesEl = $("voices"), card = $("voicesCard");
+  let voiceList = [], defaults = {}, choice = {};
+  try { scriptEl.value = localStorage.getItem("dlg_script") || ""; choice = JSON.parse(localStorage.getItem("dlg_voices") || "{}"); } catch (e) {}
+
+  function parse(text) {
+    const out = [];
+    for (const raw of text.split(/\r?\n/)) {
+      const line = raw.trim();
+      if (!line) continue;
+      const m = line.match(/^(\d{1,2})\s*[.):\-–—]*\s+(\S.*)$/) || line.match(/^(\d{1,2})\s*[.):\-–—]+\s*(\S.*)$/);
+      if (m && +m[1] >= 1 && +m[1] <= 20) out.push({ speaker: String(+m[1]), text: m[2].trim() });
+      else if (out.length) out[out.length - 1].text += " " + line;
+    }
+    return out;
+  }
+
+  function renderVoices() {
+    const lines = parse(scriptEl.value);
+    const speakers = [...new Set(lines.map((l) => l.speaker))].sort((a, b) => a - b);
+    $("count").textContent = lines.length ? `${lines.length} сап, ${speakers.length} каарман` : "";
+    card.style.display = speakers.length ? "block" : "none";
+    voicesEl.innerHTML = "";
+    for (const n of speakers) {
+      const row = document.createElement("div");
+      row.className = "row";
+      const badge = document.createElement("div");
+      badge.className = "num"; badge.textContent = n;
+      const sel = document.createElement("select");
+      const cur = choice[n] || defaults[n] || (voiceList[0] && voiceList[0].key);
+      for (const v of voiceList) {
+        const o = document.createElement("option");
+        o.value = v.key; o.textContent = v.label;
+        if (v.key === cur) o.selected = true;
+        sel.appendChild(o);
+      }
+      sel.onchange = () => { choice[n] = sel.value; localStorage.setItem("dlg_voices", JSON.stringify(choice)); };
+      row.appendChild(badge); row.appendChild(sel);
+      voicesEl.appendChild(row);
+    }
+  }
+
+  scriptEl.addEventListener("input", () => { localStorage.setItem("dlg_script", scriptEl.value); renderVoices(); });
+
+  fetch("/api/dialogue-voices", { credentials: "include" })
+    .then((r) => r.json())
+    .then((d) => { voiceList = d.voices || []; defaults = d.defaults || {}; renderVoices(); })
+    .catch(() => { $("status").innerHTML = '<span class="err">Добуштардын тизмеси жүктөлгөн жок. Бетти кайра жүктөңүз.</span>'; });
+
+  function setStatus(t, isErr) { $("status").innerHTML = isErr ? '<span class="err"></span>' : ""; (isErr ? $("status").firstChild : $("status")).textContent = t; }
+
+  $("go").onclick = async () => {
+    const lines = parse(scriptEl.value);
+    if (!lines.length) { setStatus("Ар сапты номер менен жазыңыз, мис.: 1 Ассалоому алейкум", true); return; }
+    const voices = {};
+    voicesEl.querySelectorAll(".row").forEach((row) => {
+      voices[row.querySelector(".num").textContent] = row.querySelector("select").value;
+    });
+    $("go").disabled = true; $("result").innerHTML = ""; $("bar").style.display = "block"; $("barIn").style.width = "3%";
+    setStatus("Баштоодо...");
+    try {
+      const r = await fetch("/api/dialogue-start", {
+        method: "POST", credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ script: scriptEl.value, voices }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || "Ката " + r.status);
+      const id = d.jobId;
+      while (true) {
+        await new Promise((res) => setTimeout(res, 2000));
+        const sr = await fetch("/api/dialogue-status/" + id, { credentials: "include" });
+        if (sr.status === 404) throw new Error("Иш табылган жок (сервер кайра башталган болушу мүмкүн). Кайра аракет кылыңыз.");
+        const s = await sr.json();
+        $("barIn").style.width = Math.max(3, Math.round((s.done / s.total) * 100)) + "%";
+        setStatus(`Даярдалууда: ${s.done}/${s.total} сап`);
+        if (s.status === "error") throw new Error(s.error || "Ката кетти");
+        if (s.status === "done") {
+          setStatus(s.skipped ? `Даяр. ${s.skipped} сап коопсуздук чыпкасынан улам өткөрүлдү.` : "Даяр!");
+          $("result").innerHTML =
+            `<audio controls src="/api/dialogue-audio/${id}"></audio>` +
+            `<a class="dl" href="/api/dialogue-audio/${id}?download=1">⬇ MP3 жүктөп алуу</a>`;
+          break;
+        }
+      }
+    } catch (e) {
+      setStatus(e.message, true);
+    } finally {
+      $("go").disabled = false;
+      setTimeout(() => { $("bar").style.display = "none"; }, 800);
+    }
+  };
+})();
+</script>
+</body>
+</html>
